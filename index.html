@@ -27,12 +27,10 @@
     letter-spacing: 4px; font-variant-numeric: tabular-nums;
   }
   .sec { font-size: 0.36em; opacity: 0.65; margin-left: 8px; vertical-align: baseline; }
-  /* 已與農曆、氣溫交換大小：國曆與星期改為較小字級 */
   .meta {
     margin-top: 26px; font-size: 0.21em; line-height: 1.5;
     letter-spacing: 1px; opacity: 0.85;
   }
-  /* 已與國曆、星期交換大小：農曆與氣溫改為較大字級 */
   .lunar { margin-top: 16px; font-size: 0.26em; opacity: 0.95; }
   .weather { margin-top: 14px; font-size: 0.28em; opacity: 0.95; }
 
@@ -105,8 +103,8 @@
     <input type="range" id="dimRange" min="15" max="100" step="5" value="100">
   </div>
   <div class="row">
-    <div class="row-label"><span>自訂氣溫代理網址（選填）</span></div>
-    <input type="text" id="proxyInput" placeholder="留空則用 Open-Meteo">
+    <div class="row-label"><span>GAS 氣溫代理網址（JSONP）</span></div>
+    <input type="text" id="proxyInput" placeholder="填入 /exec 網址">
   </div>
   <div class="btn-bar">
     <button type="button" id="saveWeather">套用並重抓氣溫</button>
@@ -116,7 +114,8 @@
 
 <script>
 (function () {
-  var STORAGE_KEY = "ipad2_night_clock_v1";
+  var STORAGE_KEY = "ipad2_night_clock_v2";
+  var DEFAULT_PROXY = "https://script.google.com/macros/s/AKfycbySjNZmlBQUDJMgUticfh_VqdQkbKc30subNpEpne9Yhgwrk_ZNVftanoNKvrGkauMO/exec";
   var modes = [
     { cls: "mode-amber", name: "琥珀夜鐘" },
     { cls: "mode-soft",  name: "柔和白" },
@@ -124,16 +123,14 @@
   ];
   var weekdays = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
 
-  // 嘉義市預設座標
-  var LAT = 23.4801;
-  var LON = 120.4491;
   var CITY = "嘉義市";
+  var weatherTimer = null;
 
   var pref = {
     modeIdx: 0,
     fontScale: 100,
     brightness: 100,
-    proxyUrl: ""
+    proxyUrl: DEFAULT_PROXY
   };
 
   function loadPref() {
@@ -145,7 +142,7 @@
           if (typeof parsed.modeIdx === "number") pref.modeIdx = parsed.modeIdx;
           if (typeof parsed.fontScale === "number") pref.fontScale = parsed.fontScale;
           if (typeof parsed.brightness === "number") pref.brightness = parsed.brightness;
-          if (typeof parsed.proxyUrl === "string") pref.proxyUrl = parsed.proxyUrl;
+          if (typeof parsed.proxyUrl === "string" && parsed.proxyUrl.length > 0) pref.proxyUrl = parsed.proxyUrl;
         }
       }
     } catch (e) {}
@@ -168,7 +165,6 @@
     var basePx = 132 * (pref.fontScale / 100);
     document.getElementById("clockStage").style.fontSize = basePx + "px";
 
-    // 透過透明度模擬亮度微調，避免 iPad 2 切換系統亮度耗電或卡頓
     var alpha = Math.max(0.15, Math.min(1, pref.brightness / 100));
     document.getElementById("clockStage").style.opacity = alpha;
 
@@ -261,24 +257,56 @@
   }
 
   function fetchWeather() {
-    var url = pref.proxyUrl
-      ? pref.proxyUrl
-      : "https://api.open-meteo.com/v1/forecast?latitude=" + LAT + "&longitude=" + LON + "&current_weather=true";
-    var xhr = new XMLHttpRequest();
-    xhr.open("GET", url, true);
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState === 4 && xhr.status === 200) {
-        try {
-          var data = JSON.parse(xhr.responseText);
-          if (data && data.current_weather && typeof data.current_weather.temperature !== "undefined") {
-            document.getElementById("weatherStr").innerHTML = CITY + " " + data.current_weather.temperature + "°C";
-          } else if (data && typeof data.temperature !== "undefined") {
-            document.getElementById("weatherStr").innerHTML = CITY + " " + data.temperature + "°C";
-          }
-        } catch (e) {}
+    var base = pref.proxyUrl || DEFAULT_PROXY;
+    var cbName = "ipadClockWeatherCb_" + (new Date().getTime());
+    var done = false;
+    var head = document.getElementsByTagName("head")[0];
+    var script = document.createElement("script");
+
+    function cleanup() {
+      if (weatherTimer) { clearTimeout(weatherTimer); weatherTimer = null; }
+      try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+      if (script && script.parentNode) script.parentNode.removeChild(script);
+    }
+
+    window[cbName] = function (data) {
+      if (done) return;
+      done = true;
+      try {
+        var t = null;
+        if (data && data.current_weather && typeof data.current_weather.temperature !== "undefined") {
+          t = data.current_weather.temperature;
+        } else if (data && typeof data.temperature !== "undefined") {
+          t = data.temperature;
+        }
+        if (t !== null && t !== "") {
+          document.getElementById("weatherStr").innerHTML = CITY + " " + t + "°C";
+        } else {
+          document.getElementById("weatherStr").innerHTML = CITY + " 無資料";
+        }
+      } catch (e) {
+        document.getElementById("weatherStr").innerHTML = CITY + " 解析失敗";
       }
+      cleanup();
     };
-    xhr.send();
+
+    var sep = base.indexOf("?") === -1 ? "?" : "&";
+    script.src = base + sep + "callback=" + cbName + "&_t=" + (new Date().getTime());
+    script.onerror = function () {
+      if (done) return;
+      done = true;
+      document.getElementById("weatherStr").innerHTML = CITY + " 連線失敗";
+      cleanup();
+    };
+
+    weatherTimer = setTimeout(function () {
+      if (done) return;
+      done = true;
+      document.getElementById("weatherStr").innerHTML = CITY + " 逾時";
+      cleanup();
+    }, 12000);
+
+    head.appendChild(script);
   }
 
   // 事件綁定
@@ -319,14 +347,18 @@
     applyPref();
   };
 
-  document.getElementById("saveWeather").onclick = function () {
-    pref.proxyUrl = document.getElementById("proxyInput").value.replace(/^\s+|\s+$/g, "");
+  document.getElementById("saveWeather").onclick = function (e) {
+    if (e && e.stopPropagation) e.stopPropagation();
+    var val = document.getElementById("proxyInput").value.replace(/^\s+|\s+$/g, "");
+    pref.proxyUrl = val || DEFAULT_PROXY;
     savePref();
+    applyPref();
     fetchWeather();
   };
 
-  document.getElementById("resetPref").onclick = function () {
-    pref = { modeIdx: 0, fontScale: 100, brightness: 100, proxyUrl: "" };
+  document.getElementById("resetPref").onclick = function (e) {
+    if (e && e.stopPropagation) e.stopPropagation();
+    pref = { modeIdx: 0, fontScale: 100, brightness: 100, proxyUrl: DEFAULT_PROXY };
     savePref();
     applyPref();
     fetchWeather();
