@@ -88,7 +88,7 @@
     <div class="time"><span id="hm">00:00</span><span class="sec" id="sec">00</span></div>
     <div class="meta" id="dateStr">載入中...</div>
     <div class="lunar" id="lunarStr">農曆計算中...</div>
-    <div class="weather" id="weatherStr">嘉義市 --°C</div>
+    <div class="weather" id="weatherStr">嘉義市 --度</div>
   </div>
 </div>
 
@@ -305,13 +305,28 @@
       done = true;
       try {
         var t = null;
+        var tMin = null;
+        var tMax = null;
+
         if (data && data.current_weather && typeof data.current_weather.temperature !== "undefined") {
           t = data.current_weather.temperature;
         } else if (data && typeof data.temperature !== "undefined") {
           t = data.temperature;
         }
+
+        if (data && typeof data.minTemp === "number") {
+          tMin = Math.round(data.minTemp);
+        }
+        if (data && typeof data.maxTemp === "number") {
+          tMax = Math.round(data.maxTemp);
+        }
+
         if (t !== null && t !== "") {
-          document.getElementById("weatherStr").innerHTML = CITY + " " + t + "°C";
+          var rangeStr = "";
+          if (tMin !== null && tMax !== null) {
+            rangeStr = "（" + tMin + "度~" + tMax + "度）";
+          }
+          document.getElementById("weatherStr").innerHTML = CITY + " " + t + "度" + rangeStr;
         } else {
           document.getElementById("weatherStr").innerHTML = CITY + " 無資料";
         }
